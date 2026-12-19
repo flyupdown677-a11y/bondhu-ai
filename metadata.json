@@ -1,0 +1,6 @@
+{
+  "name": "Bondhu AI",
+  "description": "Personalized Class 9 NCTB Bangladesh AI study mentor with specialist teachers, progress tracking, PDF tutor, interactive animations, quizzes, and study reminders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

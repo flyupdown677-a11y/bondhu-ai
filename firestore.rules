@@ -1,0 +1,209 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidTimeString(val) {
+      return val is string && val.size() == 5 && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.studyGroup is string && data.studyGroup in ['undecided', 'Science', 'Business Studies', 'Humanities'] &&
+        data.preferredLanguage is string && data.preferredLanguage in ['Banglish', 'English', 'Bangla'] &&
+        data.dailyGoalMinutes is int && data.dailyGoalMinutes >= 10 && data.dailyGoalMinutes <= 600 &&
+        data.onboardingDone is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStudyLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60 &&
+        data.chapter is string && data.chapter.size() >= 1 && data.chapter.size() <= 100 &&
+        data.minutes is int && data.minutes >= 1 && data.minutes <= 600 &&
+        data.confidence is int && data.confidence >= 1 && data.confidence <= 5 &&
+        isValidDateString(data.studyDate) &&
+        data.notes is string && data.notes.size() <= 500 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidQuizResult(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60 &&
+        data.chapter is string && data.chapter.size() >= 1 && data.chapter.size() <= 100 &&
+        data.score is int && data.score >= 0 && data.score <= 100 &&
+        data.total is int && data.total >= 1 && data.total <= 100 &&
+        data.score <= data.total &&
+        isValidDateString(data.quizDate) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidStudyReminder(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60 &&
+        isValidTimeString(data.dueTime) &&
+        data.done is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAnimationLesson(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60 &&
+        data.summary is string && data.summary.size() <= 300 &&
+        data.htmlContent is string && data.htmlContent.size() >= 10 && data.htmlContent.size() <= 100000 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.role is string && data.role in ['user', 'model'] &&
+        data.teacherId is string && data.teacherId in ['mentor', 'science', 'math', 'english', 'language', 'commerce', 'animation'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 20000 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    // --- User Profile ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'studyGroup', 'preferredLanguage', 'dailyGoalMinutes', 'onboardingDone', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'studyGroup', 'preferredLanguage', 'dailyGoalMinutes', 'onboardingDone', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'studyGroup', 'preferredLanguage', 'dailyGoalMinutes', 'onboardingDone', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- Study Logs ---
+      match /studyLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(logId) &&
+          incoming().keys().hasAll(['userId', 'subject', 'chapter', 'minutes', 'confidence', 'studyDate', 'notes', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'subject', 'chapter', 'minutes', 'confidence', 'studyDate', 'notes', 'createdAt']) &&
+          isValidStudyLog(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      // --- Quiz Results ---
+      match /quizResults/{quizId} {
+        allow get: if isOwner(userId) && isValidId(quizId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(quizId) &&
+          incoming().keys().hasAll(['userId', 'subject', 'chapter', 'score', 'total', 'quizDate', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'subject', 'chapter', 'score', 'total', 'quizDate', 'createdAt']) &&
+          isValidQuizResult(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(quizId);
+      }
+
+      // --- Study Reminders ---
+      match /reminders/{reminderId} {
+        allow get: if isOwner(userId) && isValidId(reminderId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(reminderId) &&
+          incoming().keys().hasAll(['userId', 'title', 'subject', 'dueTime', 'done', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'subject', 'dueTime', 'done', 'createdAt', 'updatedAt']) &&
+          isValidStudyReminder(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(reminderId) &&
+          isValidStudyReminder(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['done', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'dueTime', 'done', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(reminderId);
+      }
+
+      // --- Animation Lessons ---
+      match /animations/{animId} {
+        allow get: if isOwner(userId) && isValidId(animId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(animId) &&
+          incoming().keys().hasAll(['userId', 'title', 'subject', 'summary', 'htmlContent', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'subject', 'summary', 'htmlContent', 'createdAt']) &&
+          isValidAnimationLesson(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(animId);
+      }
+
+      // --- Chat Messages ---
+      match /chatMessages/{msgId} {
+        allow get: if isOwner(userId) && isValidId(msgId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(msgId) &&
+          incoming().keys().hasAll(['userId', 'role', 'teacherId', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'role', 'teacherId', 'text', 'createdAt']) &&
+          isValidChatMessage(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(msgId);
+      }
+    }
+  }
+}

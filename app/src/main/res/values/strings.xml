@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Bondhu AI</string>
+    <string name="teachers_screen_title">Specialist Teachers</string>
+    <string name="teachers_hero_badge">Gemini AI Powered</string>
+    <string name="teachers_hero_title">Choose Your Subject Mentor</string>
+    <string name="teachers_hero_subtitle">Switch mentors anytime. Every teacher adapts to your Class 9 NCTB syllabus and language.</string>
+    <string name="teachers_search_placeholder">Search teacher, subject, or topic...</string>
+    <string name="teachers_empty_title">No mentors match your search</string>
+    <string name="teachers_empty_subtitle">Try searching for Math, Physics, Grammar, Bangla, or Accounting.</string>
+    <string name="teachers_clear_filters">Clear filters</string>
+    <string name="teachers_action_chat_now">Chat Now</string>
+    <string name="teachers_action_continue">Continue</string>
+    <string name="teachers_active_badge">Active</string>
+    <string name="teachers_all_button">Teachers</string>
+    <string name="home_teachers_title">Specialist Teachers</string>
+    <string name="home_teachers_subtitle">Subject mentors powered by Gemini AI</string>
+    <string name="home_teachers_view_all">View All</string>
+</resources>
