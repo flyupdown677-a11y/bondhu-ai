@@ -52,21 +52,21 @@ jobs:
 
       - name: Rename and Verify Signed APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk bondhu-ai-v3-release.apk
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs bondhu-ai-v3-release.apk
+          cp app/build/outputs/apk/release/app-release.apk bondhu-ai-v4-release.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs bondhu-ai-v4-release.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bondhu-ai-v3-release-apk
-          path: bondhu-ai-v3-release.apk
+          name: bondhu-ai-v4-release-apk
+          path: bondhu-ai-v4-release.apk
 
       - name: Publish Release with APK Download Link
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0-release
-          name: Bondhu AI v3.0 Signed Release APK
-          body: Signed release APK for Bondhu AI v3.0 (built with a permanent upload keystore so future updates install smoothly over this version).
-          files: bondhu-ai-v3-release.apk
+          tag_name: v4.0-release
+          name: Bondhu AI v4.0 Signed Release APK
+          body: Signed release APK for Bondhu AI v4.0 (shows exact Google OAuth signing certificate error details if rejected; installs directly over v3.0-release).
+          files: bondhu-ai-v4-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

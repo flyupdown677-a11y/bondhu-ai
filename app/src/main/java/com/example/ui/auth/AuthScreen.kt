@@ -212,8 +212,8 @@ fun onGoogleBrowserSignInClicked(
             val friendly = when {
                 "cancel" in msg.lowercase() || "closed" in msg.lowercase() ->
                     "Browser sign-in was cancelled. Tap again whenever you're ready."
-                "package certificate" in msg.lowercase() || "SHA" in msg ->
-                    "This APK signature isn't registered for OAuth redirects. Try updating Google Play Services / microG or use the AI Studio preview build."
+                "package certificate" in msg.lowercase() || "sha" in msg.lowercase() ->
+                    "Google OAuth rejected this app's signing certificate on your device ($msg)."
                 else -> msg.ifBlank { "Browser sign-in failed. Please check your internet and try again." }
             }
             onAuthError(friendly)
