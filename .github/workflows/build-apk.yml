@@ -37,20 +37,20 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk bondhu-ai-v2-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk bondhu-ai-v3-debug.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bondhu-ai-v2-debug-apk
-          path: bondhu-ai-v2-debug.apk
+          name: bondhu-ai-v3-debug-apk
+          path: bondhu-ai-v3-debug.apk
 
       - name: Publish Release with APK Download Link
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0-debug
-          name: Bondhu AI v2.0 Debug APK
-          body: Automatically built debug APK for Bondhu AI v2.0 (includes NCTB Syllabus, Learner Insights, and Motivation features).
-          files: bondhu-ai-v2-debug.apk
+          tag_name: v3.0-debug
+          name: Bondhu AI v3.0 Debug APK
+          body: Automatically built debug APK for Bondhu AI v3.0 (adds browser-based Google Sign-In fallback to fix Account abnormality popup errors).
+          files: bondhu-ai-v3-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

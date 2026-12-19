@@ -38,6 +38,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -73,6 +74,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -173,7 +175,48 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+            onAuthError(e.localizedMessage ?: "Sign in failed. Please try browser sign-in below.")
+        }
+    }
+}
+
+fun onGoogleBrowserSignInClicked(
+    context: Context,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val activity = context.findActivity() ?: run {
+        onAuthError("Unable to launch browser Google Sign-In without an Activity context.")
+        return
+    }
+    scope.launch {
+        try {
+            val auth = Firebase.auth
+            val pending = auth.pendingAuthResult
+            if (pending != null) {
+                pending.await()
+                onAuthSuccess()
+                return@launch
+            }
+            val provider = OAuthProvider.newBuilder("google.com")
+                .addCustomParameter("prompt", "select_account")
+                .build()
+            auth.startActivityForSignInWithProvider(activity, provider).await()
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Auth", "Browser Google Sign-In failed", e)
+            val msg = e.localizedMessage.orEmpty()
+            val friendly = when {
+                "cancel" in msg.lowercase() || "closed" in msg.lowercase() ->
+                    "Browser sign-in was cancelled. Tap again whenever you're ready."
+                "package certificate" in msg.lowercase() || "SHA" in msg ->
+                    "This APK signature isn't registered for OAuth redirects. Try updating Google Play Services / microG or use the AI Studio preview build."
+                else -> msg.ifBlank { "Browser sign-in failed. Please check your internet and try again." }
+            }
+            onAuthError(friendly)
         }
     }
 }
@@ -205,9 +248,23 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var isLoading by remember { mutableStateOf(false) }
+    var isBrowserLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showBrowserHint by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        val pending = Firebase.auth.pendingAuthResult
+        if (pending != null) {
+            isBrowserLoading = true
+            pending.addOnSuccessListener {
+                isBrowserLoading = false
+                onAuthSuccess()
+            }.addOnFailureListener { e ->
+                isBrowserLoading = false
+                errorMsg = e.localizedMessage ?: "Browser sign-in failed."
+            }
+            return@LaunchedEffect
+        }
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -361,6 +418,23 @@ fun AuthScreen(
                 }
             }
 
+            if (showBrowserHint && errorMsg == null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_browser_hint")
+                ) {
+                    Text(
+                        text = "Seeing \"Account abnormality\" in the Google popup? Tap \"Use Browser Sign-In instead\" below to bypass it safely.",
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
             Button(
                 onClick = {
                     errorMsg = null
@@ -370,17 +444,22 @@ fun AuthScreen(
                         credentialManager = credentialManager,
                         onAuthSuccess = {
                             isLoading = false
+                            showBrowserHint = false
                             onAuthSuccess()
                         },
                         onAuthError = { msg ->
                             isLoading = false
+                            showBrowserHint = true
                             errorMsg = msg
                         },
                         scope = scope,
-                        onAuthCancelled = { isLoading = false }
+                        onAuthCancelled = {
+                            isLoading = false
+                            showBrowserHint = true
+                        }
                     )
                 },
-                enabled = !isLoading,
+                enabled = !isLoading && !isBrowserLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
@@ -403,6 +482,42 @@ fun AuthScreen(
                     Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Text("Sign in with Google", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    errorMsg = null
+                    isBrowserLoading = true
+                    onGoogleBrowserSignInClicked(
+                        context = context,
+                        onAuthSuccess = {
+                            isBrowserLoading = false
+                            onAuthSuccess()
+                        },
+                        onAuthError = { msg ->
+                            isBrowserLoading = false
+                            errorMsg = msg
+                        },
+                        scope = scope
+                    )
+                },
+                enabled = !isLoading && !isBrowserLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("google_browser_sign_in_button"),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                if (isBrowserLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Opening browser...", style = MaterialTheme.typography.labelLarge)
+                } else {
+                    Text("Use Browser Sign-In instead", style = MaterialTheme.typography.labelLarge)
                 }
             }
 
