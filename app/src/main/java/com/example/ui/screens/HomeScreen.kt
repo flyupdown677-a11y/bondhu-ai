@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -45,6 +46,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,15 +65,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AppTab
+import com.example.data.ChapterStatus
+import com.example.data.CheckInMood
 import com.example.data.DashboardStats
+import com.example.data.LearnerCheckIn
+import com.example.data.LearningStyleOption
+import com.example.data.MilestoneBadge
+import com.example.data.NctbSyllabus
 import com.example.data.StudyConstants
 import com.example.data.StudyReminder
 import com.example.data.StudySkill
 import com.example.data.TeacherPersona
 import com.example.data.UserProfile
+import com.example.ui.components.DailyCheckInBannerCard
+import com.example.ui.components.DailyCheckInDialog
+import com.example.ui.components.EditVisionDialog
+import com.example.ui.components.LowEnergyWinDialog
+import com.example.ui.components.MilestoneBadgesCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatBadgeCard
+import com.example.ui.components.StreakProtectionCard
 import com.example.ui.components.TeacherAvatarBadge
+import com.example.ui.components.WhyIStartedCard
 import com.example.ui.components.openYouTubeSearch
 import com.example.ui.components.rememberTeacherAccent
 import com.example.ui.theme.EmeraldPrimary
@@ -79,18 +97,68 @@ fun HomeScreen(
     profile: UserProfile?,
     stats: DashboardStats,
     reminders: List<StudyReminder>,
+    latestCheckIn: LearnerCheckIn?,
+    syllabusStatusMap: Map<String, ChapterStatus>,
+    visionText: String,
+    badges: List<MilestoneBadge>,
+    onSaveVision: (String) -> Unit,
+    onUseStreakFreeze: () -> Unit,
+    onCompleteLowEnergyWin: (String, String) -> Unit,
+    onSubmitCheckIn: (CheckInMood, Int, LearningStyleOption, String, String) -> Unit,
     onNavigateTab: (AppTab) -> Unit,
     onLaunchSkill: (StudySkill) -> Unit,
     onQuickAnimate: (String, String) -> Unit,
     onOpenTeacher: (TeacherPersona, String) -> Unit,
-    onOpenTeacherSelector: () -> Unit
+    onOpenTeacherSelector: () -> Unit,
+    onOpenSyllabus: () -> Unit
 ) {
     val context = LocalContext.current
+    var showCheckInDialog by remember { mutableStateOf(false) }
+    var showVisionDialog by remember { mutableStateOf(false) }
+    var showLowEnergyDialog by remember { mutableStateOf(false) }
     val name = profile?.displayName?.ifBlank { "Friend" } ?: "Friend"
     val group = profile?.studyGroup?.replaceFirstChar { it.uppercase() } ?: "Undecided"
     val dailyGoal = (profile?.dailyGoalMinutes ?: 60L).coerceAtLeast(10L)
     val goalProgress = (stats.todayMinutes.toFloat() / dailyGoal.toFloat()).coerceIn(0f, 1f)
     val upcomingReminders = reminders.filter { !it.done }.take(3)
+    val isLowMood = latestCheckIn != null && (
+        CheckInMood.fromId(latestCheckIn.mood) in setOf(CheckInMood.TIRED, CheckInMood.STRESSED, CheckInMood.CONFUSED) ||
+            latestCheckIn.energy <= 2L
+        )
+
+    if (showCheckInDialog) {
+        DailyCheckInDialog(
+            initialCheckIn = latestCheckIn,
+            visionText = visionText,
+            onDismiss = { showCheckInDialog = false },
+            onSubmit = { mood, energy, style, challenge, win ->
+                showCheckInDialog = false
+                onSubmitCheckIn(mood, energy, style, challenge, win)
+            }
+        )
+    }
+
+    if (showVisionDialog) {
+        EditVisionDialog(
+            currentText = visionText,
+            onDismiss = { showVisionDialog = false },
+            onSave = { text ->
+                showVisionDialog = false
+                onSaveVision(text)
+            }
+        )
+    }
+
+    if (showLowEnergyDialog) {
+        LowEnergyWinDialog(
+            suggestedSubject = stats.weakestSubject?.subject ?: "Quick Win",
+            onDismiss = { showLowEnergyDialog = false },
+            onCompleteWin = { task, subj ->
+                showLowEnergyDialog = false
+                onCompleteLowEnergyWin(task, subj)
+            }
+        )
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -232,6 +300,137 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+            }
+
+            // Daily Check-In Card
+            item {
+                DailyCheckInBannerCard(
+                    latestCheckIn = latestCheckIn,
+                    onOpenCheckIn = { showCheckInDialog = true }
+                )
+            }
+
+            // "Why I Started" Personal Vision Card (highlights gently on low-mood check-ins)
+            item {
+                WhyIStartedCard(
+                    visionText = visionText,
+                    isLowMood = isLowMood,
+                    lowEnergyWinDoneToday = stats.lowEnergyWinToday,
+                    onEditVision = { showVisionDialog = true },
+                    onStartLowEnergyWin = { showLowEnergyDialog = true }
+                )
+            }
+
+            // Streak Freeze & Low-Energy 5-Min Win Card
+            item {
+                StreakProtectionCard(
+                    stats = stats,
+                    onUseFreeze = onUseStreakFreeze,
+                    onStartLowEnergyWin = { showLowEnergyDialog = true }
+                )
+            }
+
+            // Class 9 Syllabus Checklist Summary Card
+            item {
+                val trackChapters = remember(profile?.studyGroup) {
+                    NctbSyllabus.chaptersForGroup(profile?.studyGroup ?: "undecided")
+                }
+                val revisedCount = trackChapters.count { syllabusStatusMap[it.chapterKey] == ChapterStatus.REVISED }
+                val learningCount = trackChapters.count { syllabusStatusMap[it.chapterKey] == ChapterStatus.LEARNING }
+                val totalTrack = trackChapters.size.coerceAtLeast(1)
+                val progress = (revisedCount.toFloat() / totalTrack.toFloat()).coerceIn(0f, 1f)
+                val nextChapter = remember(trackChapters, syllabusStatusMap) {
+                    trackChapters.firstOrNull { syllabusStatusMap[it.chapterKey] == ChapterStatus.LEARNING }
+                        ?: trackChapters.firstOrNull {
+                            (syllabusStatusMap[it.chapterKey] ?: ChapterStatus.NOT_STARTED) == ChapterStatus.NOT_STARTED
+                        }
+                }
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Checklist,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier
+                                            .padding(7.dp)
+                                            .size(18.dp)
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.home_syllabus_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "$revisedCount / ${trackChapters.size} revised",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                        Text(
+                            text = if (nextChapter != null) {
+                                "Next up: ${nextChapter.subject} — Ch ${nextChapter.chapterNumber}: ${nextChapter.title}" +
+                                    if (learningCount > 0) " ($learningCount learning)" else ""
+                            } else {
+                                "Amazing work! Every core chapter in your track is marked Revised."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        FilledTonalButton(
+                            onClick = onOpenSyllabus,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("home_open_syllabus_button")
+                        ) {
+                            Text(stringResource(R.string.home_syllabus_open))
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Micro-Milestone Badges Card
+            if (badges.isNotEmpty()) {
+                item {
+                    MilestoneBadgesCard(badges = badges)
                 }
             }
 

@@ -73,6 +73,7 @@ import androidx.compose.ui.res.stringResource
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PlanScreen
 import com.example.ui.screens.QuizScreen
+import com.example.ui.screens.SyllabusScreen
 import com.example.ui.screens.TeachersScreen
 import com.example.ui.theme.BondhuTheme
 import com.example.ui.viewmodel.BondhuViewModel
@@ -154,6 +155,7 @@ private fun BondhuAuthenticatedShell(
 
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val isTeacherSelectorOpen by viewModel.isTeacherSelectorOpen.collectAsStateWithLifecycle()
+    val isSyllabusOpen by viewModel.isSyllabusOpen.collectAsStateWithLifecycle()
     val toastMsg by viewModel.toastMessage.collectAsStateWithLifecycle()
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val studyLogsState by viewModel.studyLogsState.collectAsStateWithLifecycle()
@@ -162,8 +164,14 @@ private fun BondhuAuthenticatedShell(
     val animationsState by viewModel.animationsState.collectAsStateWithLifecycle()
     val activeTeacherMessagesState by viewModel.activeTeacherMessagesState.collectAsStateWithLifecycle()
     val chatCountsByTeacher by viewModel.chatCountsByTeacher.collectAsStateWithLifecycle()
+    val checkInsState by viewModel.checkInsState.collectAsStateWithLifecycle()
+    val syllabusStatusMap by viewModel.syllabusStatusMap.collectAsStateWithLifecycle()
+    val motivationState by viewModel.motivationState.collectAsStateWithLifecycle()
+    val milestoneBadges by viewModel.milestoneBadges.collectAsStateWithLifecycle()
     val stats by viewModel.dashboardStats.collectAsStateWithLifecycle()
+    val insights by viewModel.learnerInsights.collectAsStateWithLifecycle()
     val weeklyPlanState by viewModel.weeklyPlanState.collectAsStateWithLifecycle()
+    val progressReportState by viewModel.progressReportState.collectAsStateWithLifecycle()
 
     val selectedTeacher by viewModel.selectedTeacher.collectAsStateWithLifecycle()
     val activeSkill by viewModel.activeSkill.collectAsStateWithLifecycle()
@@ -182,6 +190,8 @@ private fun BondhuAuthenticatedShell(
     val studyLogs = (studyLogsState as? UiState.Success)?.data ?: emptyList()
     val quizResults = (quizResultsState as? UiState.Success)?.data ?: emptyList()
     val reminders = (remindersState as? UiState.Success)?.data ?: emptyList()
+    val checkIns = (checkInsState as? UiState.Success)?.data ?: emptyList()
+    val visionText = (motivationState as? UiState.Success)?.data?.visionText.orEmpty()
 
     if (profile != null && !profile.onboardingDone) {
         OnboardingScreen(
@@ -204,7 +214,9 @@ private fun BondhuAuthenticatedShell(
         }
     }
 
-    if (isTeacherSelectorOpen) {
+    if (isSyllabusOpen) {
+        BackHandler { viewModel.closeSyllabus() }
+    } else if (isTeacherSelectorOpen) {
         BackHandler { viewModel.closeTeacherSelector() }
     } else if (activeTab != AppTab.HOME) {
         BackHandler { viewModel.selectTab(AppTab.HOME) }
@@ -230,10 +242,10 @@ private fun BondhuAuthenticatedShell(
                 CenterAlignedTopAppBar(
                     title = {
                         Text(
-                            text = if (isTeacherSelectorOpen) {
-                                stringResource(R.string.teachers_screen_title)
-                            } else {
-                                when (activeTab) {
+                            text = when {
+                                isSyllabusOpen -> stringResource(R.string.syllabus_screen_title)
+                                isTeacherSelectorOpen -> stringResource(R.string.teachers_screen_title)
+                                else -> when (activeTab) {
                                     AppTab.HOME -> "Bondhu AI"
                                     AppTab.MENTOR -> "AI Mentor"
                                     AppTab.LIBRARY -> "Study Library"
@@ -245,15 +257,28 @@ private fun BondhuAuthenticatedShell(
                         )
                     },
                     navigationIcon = {
-                        if (isTeacherSelectorOpen) {
-                            IconButton(
-                                onClick = viewModel::closeTeacherSelector,
-                                modifier = Modifier.testTag("teacher_selector_back")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back"
-                                )
+                        when {
+                            isSyllabusOpen -> {
+                                IconButton(
+                                    onClick = viewModel::closeSyllabus,
+                                    modifier = Modifier.testTag("syllabus_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back"
+                                    )
+                                }
+                            }
+                            isTeacherSelectorOpen -> {
+                                IconButton(
+                                    onClick = viewModel::closeTeacherSelector,
+                                    modifier = Modifier.testTag("teacher_selector_back")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back"
+                                    )
+                                }
                             }
                         }
                     },
@@ -263,7 +288,7 @@ private fun BondhuAuthenticatedShell(
                 )
             },
             bottomBar = {
-                if (!useRail && !isTeacherSelectorOpen) {
+                if (!useRail && !isTeacherSelectorOpen && !isSyllabusOpen) {
                     NavigationBar {
                         AppTab.entries.forEach { tab ->
                             val selected = tab == activeTab
@@ -300,7 +325,15 @@ private fun BondhuAuthenticatedShell(
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
-                    if (isTeacherSelectorOpen) {
+                    if (isSyllabusOpen) {
+                        SyllabusScreen(
+                            studyGroup = profile?.studyGroup ?: "undecided",
+                            statusMap = syllabusStatusMap,
+                            onCycleStatus = viewModel::cycleChapterStatus,
+                            onAskMentor = viewModel::askMentorAboutChapter,
+                            onStartQuiz = viewModel::startChapterQuiz
+                        )
+                    } else if (isTeacherSelectorOpen) {
                         TeachersScreen(
                             selectedTeacher = selectedTeacher,
                             preferredLanguage = profile?.preferredLanguage ?: "Banglish",
@@ -314,6 +347,14 @@ private fun BondhuAuthenticatedShell(
                             profile = profile,
                             stats = stats,
                             reminders = reminders,
+                            latestCheckIn = checkIns.firstOrNull(),
+                            syllabusStatusMap = syllabusStatusMap,
+                            visionText = visionText,
+                            badges = milestoneBadges,
+                            onSaveVision = viewModel::saveVisionText,
+                            onUseStreakFreeze = viewModel::useStreakFreeze,
+                            onCompleteLowEnergyWin = viewModel::completeLowEnergyWin,
+                            onSubmitCheckIn = viewModel::submitCheckIn,
                             onNavigateTab = viewModel::selectTab,
                             onLaunchSkill = { skill -> viewModel.openMentorWithSkill(skill, autoSend = true) },
                             onQuickAnimate = { topic, subj ->
@@ -323,7 +364,8 @@ private fun BondhuAuthenticatedShell(
                             onOpenTeacher = { teacher, prompt ->
                                 viewModel.openMentorWithPrompt(teacher, prompt)
                             },
-                            onOpenTeacherSelector = viewModel::openTeacherSelector
+                            onOpenTeacherSelector = viewModel::openTeacherSelector,
+                            onOpenSyllabus = viewModel::openSyllabus
                         )
 
                         AppTab.MENTOR -> MentorScreen(
@@ -372,11 +414,17 @@ private fun BondhuAuthenticatedShell(
                         AppTab.PLAN -> PlanScreen(
                             profile = profile,
                             stats = stats,
+                            insights = insights,
+                            checkIns = checkIns,
+                            progressReportState = progressReportState,
                             studyLogs = studyLogs,
                             quizResults = quizResults,
                             reminders = reminders,
                             weeklyPlanState = weeklyPlanState,
                             onGenerateWeeklyPlan = viewModel::generateWeeklyPlan,
+                            onGenerateProgressReport = viewModel::generateProgressReport,
+                            onSubmitCheckIn = viewModel::submitCheckIn,
+                            onDeleteCheckIn = viewModel::deleteCheckIn,
                             onAskTeacherFromPlan = viewModel::openMentorWithPrompt,
                             onLogSession = viewModel::logStudySession,
                             onDeleteLog = viewModel::deleteStudyLog,
@@ -384,6 +432,11 @@ private fun BondhuAuthenticatedShell(
                             onToggleReminder = viewModel::toggleReminder,
                             onDeleteReminder = viewModel::deleteReminder,
                             onSaveProfile = viewModel::saveProfile,
+                            onOpenSyllabus = viewModel::openSyllabus,
+                            visionText = visionText,
+                            badges = milestoneBadges,
+                            onUseStreakFreeze = viewModel::useStreakFreeze,
+                            onCompleteLowEnergyWin = viewModel::completeLowEnergyWin,
                             onSignOut = {
                                 signOutUser(credentialManager, scope)
                             }

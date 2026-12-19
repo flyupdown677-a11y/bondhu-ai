@@ -2,6 +2,7 @@ package com.example.ai
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.data.AiProgressReport
 import com.example.data.ChatMessage
 import com.example.data.CqChallenge
 import com.example.data.QuizDifficulty
@@ -195,6 +196,47 @@ class BondhuAiService {
         )
     }
 
+    private val progressReportSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "headline" to Schema.string(description = "Warm 1-line summary capturing the student's current momentum"),
+                "strengths" to Schema.array(
+                    items = Schema.string(),
+                    description = "2-3 specific things the student is doing well based on their real data"
+                ),
+                "focusAreas" to Schema.array(
+                    items = Schema.string(),
+                    description = "2-3 gentle, actionable blind spots or subjects needing attention"
+                ),
+                "nextAction" to Schema.string(description = "Exact single 15-minute next study action tailored to their mood, energy, and learning style")
+            )
+        )
+    }
+
+    private val primaryReportModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = progressReportSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+
+    private val fallbackReportModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = progressReportSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+    }
+
     private val cqSchema by lazy {
         Schema.obj(
             properties = mapOf(
@@ -302,7 +344,8 @@ class BondhuAiService {
                 appendLine("Student context: Name=${profile.displayName}, Group=${profile.studyGroup}, Preferred language=${profile.preferredLanguage}, Daily goal=${profile.dailyGoalMinutes} min.")
             }
             if (statsSummary.isNotBlank()) {
-                appendLine("Progress stats: $statsSummary")
+                appendLine("Live learner profile & progress signals: $statsSummary")
+                appendLine("Subtly adapt your tone, pacing, examples, and energy level to match these signals (for example, keep steps extra gentle if tired/stressed, and use their preferred learning style).")
             }
             if (activeSkill != null) {
                 appendLine()
@@ -339,15 +382,17 @@ class BondhuAiService {
         topic: String,
         language: String,
         questionCount: Int = 5,
-        difficulty: QuizDifficulty = QuizDifficulty.STANDARD
+        difficulty: QuizDifficulty = QuizDifficulty.STANDARD,
+        learningStyleHint: String = ""
     ): List<QuizQuestion> {
         val safeCount = if (questionCount >= 10) 10 else 5
+        val styleLine = if (learningStyleHint.isNotBlank()) "\nLearning style preference for hints & explanations: $learningStyleHint" else ""
         val prompt = """
             Create exactly $safeCount interactive NCTB Bangladesh Class 9 multiple-choice quiz questions.
             Subject: $subject
             Topic: $topic
             Difficulty: ${difficulty.label} — ${difficulty.promptHint}
-            Language style: $language (clear, friendly, student-ready).
+            Language style: $language (clear, friendly, student-ready).$styleLine
             Each question must have exactly 4 short options, a zero-based correctIndex (0..3), a gentle hint without spoiling the answer, and a concise explanation.
         """.trimIndent()
 
@@ -428,6 +473,40 @@ class BondhuAiService {
             title = root.optString("title", "Your 7-Day Class 9 Plan").take(80),
             summary = root.optString("summary", "Steady daily steps tailored to your pace.").take(260),
             days = days
+        )
+    }
+
+    suspend fun generateProgressInsight(
+        profile: UserProfile?,
+        learnerSummary: String
+    ): AiProgressReport {
+        val name = profile?.displayName?.ifBlank { "Student" } ?: "Student"
+        val lang = profile?.preferredLanguage ?: "Banglish"
+        val prompt = """
+            Analyze this Class 9 Bangladesh student's real study data and write an encouraging, honest personal progress insight.
+            Student: $name
+            Preferred language style: $lang
+            Real Collected Data:
+            $learnerSummary
+
+            Return a concise, warm headline, 2-3 specific strengths grounded in the numbers, 2-3 realistic focus areas, and 1 tiny concrete next 15-minute action matched to their current mood, energy, and learning style.
+        """.trimIndent()
+
+        val jsonText = runWithFallback(primaryReportModel, fallbackReportModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        val obj = JSONObject(jsonText)
+        val strengthsArr = obj.optJSONArray("strengths")
+        val focusArr = obj.optJSONArray("focusAreas")
+        return AiProgressReport(
+            headline = obj.optString("headline", "You're building strong Class 9 momentum!").take(140),
+            strengths = if (strengthsArr != null) (0 until strengthsArr.length()).map { strengthsArr.getString(it) } else emptyList(),
+            focusAreas = if (focusArr != null) (0 until focusArr.length()).map { focusArr.getString(it) } else emptyList(),
+            nextAction = obj.optString("nextAction", "Pick one 15-minute chapter review today to keep your streak growing.").take(220)
         )
     }
 

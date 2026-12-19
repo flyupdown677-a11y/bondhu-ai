@@ -5,20 +5,34 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.BondhuAiService
+import com.example.data.AiProgressReport
 import com.example.data.AnimationLesson
 import com.example.data.AppTab
 import com.example.data.ChatMessage
+import com.example.data.ChapterProgress
+import com.example.data.ChapterStatus
+import com.example.data.CheckInMood
 import com.example.data.CqChallenge
+import com.example.data.DailyStudyBar
 import com.example.data.DashboardStats
+import com.example.data.LearnerCheckIn
+import com.example.data.LearnerInsights
+import com.example.data.LearningStyleOption
+import com.example.data.MilestoneBadge
+import com.example.data.MilestoneBadgeId
+import com.example.data.MotivationState
+import com.example.data.NctbSyllabus
 import com.example.data.PdfDocItem
 import com.example.data.QuizDifficulty
 import com.example.data.QuizQuestion
 import com.example.data.QuizResult
+import com.example.data.StudyConstants
 import com.example.data.StudyLog
 import com.example.data.StudyReminder
 import com.example.data.StudyRepository
 import com.example.data.StudySkill
 import com.example.data.SubjectMastery
+import com.example.data.SyllabusChapter
 import com.example.data.TeacherPersona
 import com.example.data.UiState
 import com.example.data.UserProfile
@@ -63,20 +77,34 @@ class BondhuViewModel(
     private val _isTeacherSelectorOpen = MutableStateFlow(false)
     val isTeacherSelectorOpen: StateFlow<Boolean> = _isTeacherSelectorOpen.asStateFlow()
 
+    private val _isSyllabusOpen = MutableStateFlow(false)
+    val isSyllabusOpen: StateFlow<Boolean> = _isSyllabusOpen.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     fun selectTab(tab: AppTab) {
         _isTeacherSelectorOpen.value = false
+        _isSyllabusOpen.value = false
         _activeTab.value = tab
     }
 
     fun openTeacherSelector() {
+        _isSyllabusOpen.value = false
         _isTeacherSelectorOpen.value = true
     }
 
     fun closeTeacherSelector() {
         _isTeacherSelectorOpen.value = false
+    }
+
+    fun openSyllabus() {
+        _isTeacherSelectorOpen.value = false
+        _isSyllabusOpen.value = true
+    }
+
+    fun closeSyllabus() {
+        _isSyllabusOpen.value = false
     }
 
     fun clearToast() {
@@ -129,12 +157,76 @@ class BondhuViewModel(
         .catch { emit(unwrapFirestoreError(it, "chat history")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val dashboardStats: StateFlow<DashboardStats> = studyLogsState
+    val checkInsState: StateFlow<UiState<List<LearnerCheckIn>>> = repository.observeCheckIns(currentUserId)
+        .map<List<LearnerCheckIn>, UiState<List<LearnerCheckIn>>> { UiState.Success(it) }
+        .catch { emit(unwrapFirestoreError(it, "check-ins")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val syllabusProgressState: StateFlow<UiState<List<ChapterProgress>>> = repository.observeSyllabusProgress(currentUserId)
+        .map<List<ChapterProgress>, UiState<List<ChapterProgress>>> { UiState.Success(it) }
+        .catch { emit(unwrapFirestoreError(it, "syllabus progress")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val syllabusStatusMap: StateFlow<Map<String, ChapterStatus>> = syllabusProgressState
         .map { state ->
-            val logs = (state as? UiState.Success)?.data ?: emptyList()
-            computeDashboardStats(logs)
+            val items = (state as? UiState.Success)?.data ?: emptyList()
+            items.associate { it.chapterKey to ChapterStatus.fromId(it.status) }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DashboardStats())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
+
+    val motivationState: StateFlow<UiState<MotivationState?>> = repository.observeMotivationState(currentUserId)
+        .map<MotivationState?, UiState<MotivationState?>> { UiState.Success(it) }
+        .catch { emit(unwrapFirestoreError(it, "motivation state")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val dashboardStats: StateFlow<DashboardStats> = combine(
+        studyLogsState,
+        motivationState
+    ) { logsState, motState ->
+        val logs = (logsState as? UiState.Success)?.data ?: emptyList()
+        val mot = (motState as? UiState.Success)?.data
+        computeDashboardStats(logs, mot)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DashboardStats())
+
+    private val _activityBadgeInputs = combine(
+        studyLogsState,
+        quizResultsState,
+        animationsState,
+        chatMessagesState
+    ) { logsS, quizS, animS, chatS ->
+        Quad(
+            (logsS as? UiState.Success)?.data ?: emptyList(),
+            (quizS as? UiState.Success)?.data ?: emptyList(),
+            (animS as? UiState.Success)?.data ?: emptyList(),
+            (chatS as? UiState.Success)?.data ?: emptyList()
+        )
+    }
+
+    val milestoneBadges: StateFlow<List<MilestoneBadge>> = combine(
+        _activityBadgeInputs,
+        checkInsState,
+        syllabusStatusMap,
+        motivationState,
+        dashboardStats
+    ) { quad, checkInsS, syllabusMap, motS, stats ->
+        val (logs, quizzes, animations, chats) = quad
+        val checkIns = (checkInsS as? UiState.Success)?.data ?: emptyList()
+        val mot = (motS as? UiState.Success)?.data
+        computeMilestoneBadges(logs, quizzes, animations, chats, checkIns, syllabusMap, mot, stats)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val learnerInsights: StateFlow<LearnerInsights> = combine(
+        studyLogsState,
+        quizResultsState,
+        chatMessagesState,
+        checkInsState
+    ) { logsState, quizzesState, chatsState, ciState ->
+        val logs = (logsState as? UiState.Success)?.data ?: emptyList()
+        val quizzes = (quizzesState as? UiState.Success)?.data ?: emptyList()
+        val chats = (chatsState as? UiState.Success)?.data ?: emptyList()
+        val checkIns = (ciState as? UiState.Success)?.data ?: emptyList()
+        computeLearnerInsights(logs, quizzes, chats, checkIns)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), LearnerInsights())
 
     // --- Mentor Chat State ---
 
@@ -177,6 +269,7 @@ class BondhuViewModel(
     fun chooseTeacherAndStart(teacher: TeacherPersona, starterPrompt: String? = null) {
         _selectedTeacher.value = teacher
         _isTeacherSelectorOpen.value = false
+        _isSyllabusOpen.value = false
         _activeTab.value = AppTab.MENTOR
         if (!starterPrompt.isNullOrBlank()) {
             sendChatMessage(starterPrompt)
@@ -193,6 +286,7 @@ class BondhuViewModel(
     fun openMentorWithSkill(skill: StudySkill, autoSend: Boolean = false) {
         selectSkill(skill)
         _isTeacherSelectorOpen.value = false
+        _isSyllabusOpen.value = false
         _activeTab.value = AppTab.MENTOR
         if (autoSend) {
             sendChatMessage(skill.starterPrompt)
@@ -202,8 +296,48 @@ class BondhuViewModel(
     fun openMentorWithPrompt(teacher: TeacherPersona, prompt: String) {
         _selectedTeacher.value = teacher
         _isTeacherSelectorOpen.value = false
+        _isSyllabusOpen.value = false
         _activeTab.value = AppTab.MENTOR
         sendChatMessage(prompt)
+    }
+
+    fun cycleChapterStatus(chapter: SyllabusChapter) {
+        val current = syllabusStatusMap.value[chapter.chapterKey] ?: ChapterStatus.NOT_STARTED
+        setChapterStatus(chapter, current.next())
+    }
+
+    fun setChapterStatus(chapter: SyllabusChapter, status: ChapterStatus) {
+        viewModelScope.launch {
+            repository.setChapterStatus(currentUserId, chapter, status)
+                .onSuccess {
+                    if (status == ChapterStatus.REVISED) {
+                        postToast("Revised: ${chapter.title}!")
+                    } else if (status == ChapterStatus.LEARNING) {
+                        postToast("Started learning: ${chapter.title}")
+                    }
+                }
+                .onFailure {
+                    postToast(it.localizedMessage ?: "Could not save chapter progress.")
+                }
+        }
+    }
+
+    fun askMentorAboutChapter(chapter: SyllabusChapter) {
+        val teacher = StudyConstants.recommendedTeacherForSubject(chapter.subject)
+        val prompt = "Teach me Class 9 ${chapter.subject} — Chapter ${chapter.chapterNumber}: ${chapter.title} from the basics with an easy Bangladesh example!"
+        chooseTeacherAndStart(teacher, prompt)
+    }
+
+    fun startChapterQuiz(chapter: SyllabusChapter) {
+        _isSyllabusOpen.value = false
+        _isTeacherSelectorOpen.value = false
+        _activeTab.value = AppTab.QUIZ
+        generateQuiz(
+            subject = chapter.subject,
+            topic = "Ch ${chapter.chapterNumber}: ${chapter.title}",
+            questionCount = 5,
+            difficulty = QuizDifficulty.FOUNDATIONS
+        )
     }
 
     fun sendChatMessage(rawText: String) {
@@ -213,10 +347,9 @@ class BondhuViewModel(
         val teacher = _selectedTeacher.value
         val skill = _activeSkill.value
         val profile = (profileState.value as? UiState.Success)?.data
-        val stats = dashboardStats.value
         val allHistory = (chatMessagesState.value as? UiState.Success)?.data ?: emptyList()
         val teacherHistory = allHistory.filter { it.teacherId == teacher.id }
-        val statsSummary = "Total=${stats.totalMinutes} min, Today=${stats.todayMinutes} min, Streak=${stats.streakDays}d, Level=${stats.level} (${stats.xp} XP), Weakest=${stats.weakestSubject?.subject ?: "none yet"}"
+        val statsSummary = buildRichLearnerSummary()
 
         viewModelScope.launch {
             _chatStreamingState.value = UiState.Loading
@@ -286,6 +419,7 @@ class BondhuViewModel(
     ) {
         val cleanTopic = topic.trim().ifBlank { "Chapter 1 Basics" }
         val lang = currentLanguage()
+        val styleHint = learnerInsights.value.preferredLearningStyle?.aiHint.orEmpty()
         _lastQuizMeta.value = Pair(subject, cleanTopic)
         viewModelScope.launch {
             _quizGenerationState.value = UiState.Loading
@@ -295,7 +429,8 @@ class BondhuViewModel(
                     topic = cleanTopic,
                     language = lang,
                     questionCount = questionCount,
-                    difficulty = difficulty
+                    difficulty = difficulty,
+                    learningStyleHint = styleHint
                 )
                 if (questions.isEmpty()) {
                     _quizGenerationState.value = UiState.Error("No quiz questions returned. Try another topic.")
@@ -337,8 +472,7 @@ class BondhuViewModel(
 
     fun generateWeeklyPlan(focusGoal: String) {
         val profile = (profileState.value as? UiState.Success)?.data
-        val stats = dashboardStats.value
-        val statsSummary = "Total=${stats.totalMinutes} min, Today=${stats.todayMinutes} min, Streak=${stats.streakDays}d, Weakest=${stats.weakestSubject?.subject ?: "none yet"}, Subjects=${stats.subjectMastery.take(4).joinToString { "${it.subject}(${String.format("%.1f", it.avgConfidence)}/5)" }}"
+        val statsSummary = buildRichLearnerSummary()
         viewModelScope.launch {
             _weeklyPlanState.value = UiState.Loading
             try {
@@ -356,6 +490,61 @@ class BondhuViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Weekly plan failed", e)
                 _weeklyPlanState.value = UiState.Error(e.localizedMessage ?: "Failed to generate weekly plan.")
+            }
+        }
+    }
+
+    // --- Learner Check-Ins & AI Progress Report ---
+
+    private val _progressReportState = MutableStateFlow<UiState<AiProgressReport>?>(null)
+    val progressReportState: StateFlow<UiState<AiProgressReport>?> = _progressReportState.asStateFlow()
+
+    fun submitCheckIn(
+        mood: CheckInMood,
+        energy: Int,
+        learningStyle: LearningStyleOption,
+        biggestChallenge: String,
+        winNote: String
+    ) {
+        viewModelScope.launch {
+            repository.addCheckIn(
+                userId = currentUserId,
+                checkInDate = todayIsoDate(),
+                mood = mood,
+                energy = energy.toLong(),
+                learningStyle = learningStyle,
+                biggestChallenge = biggestChallenge,
+                winNote = winNote
+            ).onSuccess {
+                postToast("Saved check-in! Bondhu AI will adapt to you.")
+            }.onFailure {
+                postToast(it.localizedMessage ?: "Could not save check-in.")
+            }
+        }
+    }
+
+    fun deleteCheckIn(checkInId: String) {
+        viewModelScope.launch {
+            repository.deleteCheckIn(currentUserId, checkInId)
+        }
+    }
+
+    fun generateProgressReport() {
+        val profile = (profileState.value as? UiState.Success)?.data
+        val summary = buildRichLearnerSummary()
+        viewModelScope.launch {
+            _progressReportState.value = UiState.Loading
+            try {
+                val report = aiService.generateProgressInsight(profile, summary)
+                _progressReportState.value = UiState.Success(report)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Progress report timed out", e)
+                _progressReportState.value = UiState.Error("Report generation timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Progress report failed", e)
+                _progressReportState.value = UiState.Error(e.localizedMessage ?: "Failed to analyze your progress.")
             }
         }
     }
@@ -609,33 +798,95 @@ class BondhuViewModel(
         }
     }
 
+    fun saveVisionText(visionText: String) {
+        viewModelScope.launch {
+            repository.saveVisionText(currentUserId, visionText)
+                .onSuccess { postToast("Saved your \"Why I Started\" reminder!") }
+                .onFailure { postToast(it.localizedMessage ?: "Could not save your vision note.") }
+        }
+    }
+
+    fun useStreakFreeze() {
+        val stats = dashboardStats.value
+        if (stats.freezesRemaining <= 0) {
+            postToast("No streak freezes left — a 5-min win will still protect today!")
+            return
+        }
+        val targetDate = if (stats.canFreezeYesterday) yesterdayIsoDate() else todayIsoDate()
+        viewModelScope.launch {
+            repository.useStreakFreeze(currentUserId, targetDate)
+                .onSuccess {
+                    val label = if (stats.canFreezeYesterday) "Yesterday protected! Your streak is safe." else "Streak frozen for today. Rest easy!"
+                    postToast(label)
+                }
+                .onFailure { postToast(it.localizedMessage ?: "Could not apply streak freeze.") }
+        }
+    }
+
+    fun completeLowEnergyWin(winLabel: String, subject: String = "Quick Win") {
+        val today = todayIsoDate()
+        viewModelScope.launch {
+            val winRes = repository.recordLowEnergyWin(currentUserId, today)
+            val logRes = repository.addStudyLog(
+                userId = currentUserId,
+                subject = subject,
+                chapter = winLabel.take(100),
+                minutes = 5L,
+                confidence = 3L,
+                studyDate = today,
+                notes = "Low-energy 5-min minimum win"
+            )
+            if (winRes.isSuccess && logRes.isSuccess) {
+                postToast("5-min win complete! Streak protected (+10 XP).")
+            } else {
+                postToast("Saved your quick win!")
+            }
+        }
+    }
+
     private fun currentLanguage(): String =
         (profileState.value as? UiState.Success)?.data?.preferredLanguage ?: "Banglish"
 
     private fun todayIsoDate(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
-    private fun computeDashboardStats(logs: List<StudyLog>): DashboardStats {
-        if (logs.isEmpty()) return DashboardStats()
-        val totalMin = logs.sumOf { it.minutes }
-        val today = todayIsoDate()
-        val todayMin = logs.filter { it.studyDate == today }.sumOf { it.minutes }
-        val uniqueDays = logs.map { it.studyDate }.filter { it.isNotBlank() }.toSet()
+    private fun yesterdayIsoDate(): String {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
 
-        val streak = run {
-            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            val cal = Calendar.getInstance()
-            if (fmt.format(cal.time) !in uniqueDays) {
-                cal.add(Calendar.DAY_OF_YEAR, -1)
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    private fun computeDashboardStats(logs: List<StudyLog>, motivation: MotivationState?): DashboardStats {
+        val today = todayIsoDate()
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        val yesterday = fmt.format(cal.time)
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        val twoDaysAgo = fmt.format(cal.time)
+
+        val logDays = logs.map { it.studyDate }.filter { it.isNotBlank() }.toSet()
+        val freezeDays = (motivation?.freezeDates ?: emptyList()).toSet()
+        val winDays = (motivation?.lowEnergyWinDates ?: emptyList()).toSet()
+        val aliveDays = logDays + freezeDays + winDays
+
+        val streak = if (aliveDays.isEmpty()) 0 else {
+            val sCal = Calendar.getInstance()
+            if (fmt.format(sCal.time) !in aliveDays) {
+                sCal.add(Calendar.DAY_OF_YEAR, -1)
             }
             var count = 0
-            while (fmt.format(cal.time) in uniqueDays && count < 3650) {
+            while (fmt.format(sCal.time) in aliveDays && count < 3650) {
                 count++
-                cal.add(Calendar.DAY_OF_YEAR, -1)
+                sCal.add(Calendar.DAY_OF_YEAR, -1)
             }
             count
         }
 
+        val totalMin = logs.sumOf { it.minutes }
+        val todayMin = logs.filter { it.studyDate == today }.sumOf { it.minutes }
         val xp = totalMin * 2L
         val level = (xp / 200L).toInt() + 1
         val progress = ((xp % 200L).toFloat() / 200f).coerceIn(0f, 1f)
@@ -651,6 +902,9 @@ class BondhuViewModel(
             }
             .sortedWith(compareBy<SubjectMastery> { it.avgConfidence }.thenBy { it.totalMinutes })
 
+        val freezesLeft = (motivation?.freezesRemaining ?: 2L).toInt().coerceIn(0, 5)
+        val canFreezeYesterday = (today !in aliveDays) && (yesterday !in aliveDays) && (twoDaysAgo in aliveDays)
+
         return DashboardStats(
             totalMinutes = totalMin,
             todayMinutes = todayMin,
@@ -659,7 +913,240 @@ class BondhuViewModel(
             level = level,
             xpProgressInLevel = progress,
             subjectMastery = mastery,
-            weakestSubject = mastery.firstOrNull()
+            weakestSubject = mastery.firstOrNull(),
+            freezesRemaining = freezesLeft,
+            frozenToday = today in freezeDays,
+            lowEnergyWinToday = today in winDays,
+            loggedToday = today in logDays,
+            canFreezeYesterday = canFreezeYesterday
         )
+    }
+
+    private fun computeMilestoneBadges(
+        logs: List<StudyLog>,
+        quizzes: List<QuizResult>,
+        animations: List<AnimationLesson>,
+        chats: List<ChatMessage>,
+        checkIns: List<LearnerCheckIn>,
+        syllabusMap: Map<String, ChapterStatus>,
+        motivation: MotivationState?,
+        stats: DashboardStats
+    ): List<MilestoneBadge> {
+        val revisedCount = syllabusMap.values.count { it == ChapterStatus.REVISED }
+        val userQuestions = chats.count { it.role == "user" }
+        val curiosityProgress = (animations.size + userQuestions).coerceAtMost(3)
+        val visionDone = if (!motivation?.visionText.isNullOrBlank()) 1 else 0
+        val hasComeback = hasComebackGap(logs) || !motivation?.lowEnergyWinDates.isNullOrEmpty()
+
+        return listOf(
+            MilestoneBadge(
+                id = MilestoneBadgeId.FIRST_SPARK,
+                title = "First Spark",
+                subtitle = "Log your 1st study session",
+                current = logs.size.coerceAtMost(1),
+                target = 1,
+                unlocked = logs.isNotEmpty()
+            ),
+            MilestoneBadge(
+                id = MilestoneBadgeId.FIRST_CHAPTER_REVISED,
+                title = "Chapter Done",
+                subtitle = "Mark 1 chapter Revised",
+                current = revisedCount.coerceAtMost(1),
+                target = 1,
+                unlocked = revisedCount >= 1
+            ),
+            MilestoneBadge(
+                id = MilestoneBadgeId.FIVE_QUIZZES,
+                title = "Quiz Explorer",
+                subtitle = "Finish 5 practice quizzes",
+                current = quizzes.size.coerceAtMost(5),
+                target = 5,
+                unlocked = quizzes.size >= 5
+            ),
+            MilestoneBadge(
+                id = MilestoneBadgeId.CURIOUS_MIND,
+                title = "Curious Mind",
+                subtitle = "Ask 3 questions or animate",
+                current = curiosityProgress,
+                target = 3,
+                unlocked = animations.isNotEmpty() || userQuestions >= 3
+            ),
+            MilestoneBadge(
+                id = MilestoneBadgeId.COMEBACK_KID,
+                title = "Comeback Kid",
+                subtitle = "Do a 5-min win or return after a break",
+                current = if (hasComeback) 1 else 0,
+                target = 1,
+                unlocked = hasComeback
+            ),
+            MilestoneBadge(
+                id = MilestoneBadgeId.THREE_DAY_RHYTHM,
+                title = "3-Day Rhythm",
+                subtitle = "Keep a 3-day streak alive",
+                current = stats.streakDays.coerceAtMost(3),
+                target = 3,
+                unlocked = stats.streakDays >= 3
+            ),
+            MilestoneBadge(
+                id = MilestoneBadgeId.SELF_AWARE,
+                title = "Self-Aware",
+                subtitle = "Complete 3 daily check-ins",
+                current = checkIns.size.coerceAtMost(3),
+                target = 3,
+                unlocked = checkIns.size >= 3
+            ),
+            MilestoneBadge(
+                id = MilestoneBadgeId.DREAM_KEEPER,
+                title = "Dream Keeper",
+                subtitle = "Write your \"Why I Started\"",
+                current = visionDone,
+                target = 1,
+                unlocked = visionDone >= 1
+            )
+        )
+    }
+
+    private fun hasComebackGap(logs: List<StudyLog>): Boolean {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val dates = logs.mapNotNull { runCatching { fmt.parse(it.studyDate)?.time }.getOrNull() }
+            .distinct()
+            .sorted()
+        if (dates.size < 2) return false
+        val dayMs = 86_400_000L
+        return dates.zipWithNext().any { (prev, next) -> (next - prev) >= dayMs * 2L }
+    }
+
+    private fun computeLearnerInsights(
+        logs: List<StudyLog>,
+        quizzes: List<QuizResult>,
+        chats: List<ChatMessage>,
+        checkIns: List<LearnerCheckIn>
+    ): LearnerInsights {
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val dayFmt = SimpleDateFormat("EEE", Locale.US)
+        val minsByDate = logs.groupBy { it.studyDate }.mapValues { (_, items) -> items.sumOf { it.minutes } }
+
+        val bars = (6 downTo 0).map { daysAgo ->
+            val cal = Calendar.getInstance()
+            cal.add(Calendar.DAY_OF_YEAR, -daysAgo)
+            val iso = isoFmt.format(cal.time)
+            DailyStudyBar(
+                isoDate = iso,
+                shortLabel = dayFmt.format(cal.time),
+                minutes = minsByDate[iso] ?: 0L
+            )
+        }
+        val activeDays = bars.count { it.minutes > 0L }
+        val consistency = ((activeDays / 7f) * 100f).toInt()
+        val avgSession = if (logs.isEmpty()) 0 else (logs.sumOf { it.minutes }.toFloat() / logs.size).toInt()
+
+        val quizPcts = quizzes.map { q ->
+            ((q.score.toFloat() / q.total.coerceAtLeast(1L)) * 100f).toInt()
+        }
+        val avgQuiz = if (quizPcts.isEmpty()) 0 else quizPcts.average().toInt()
+        // quizzes are DESC by createdAt: first half is newer, second half is older
+        val trendDelta = if (quizPcts.size >= 4) {
+            val mid = quizPcts.size / 2
+            val recent = quizPcts.take(mid).average()
+            val older = quizPcts.drop(mid).average()
+            (recent - older).toInt()
+        } else 0
+
+        // Blend confidence (1..5 -> 20..100) and quiz accuracy % per subject
+        val subjects = (logs.map { it.subject } + quizzes.map { it.subject }).distinct()
+        val subjectScores = subjects.map { subj ->
+            val sLogs = logs.filter { it.subject == subj }
+            val sQuizzes = quizzes.filter { it.subject == subj }
+            val confScore = if (sLogs.isNotEmpty()) sLogs.map { it.confidence * 20.0 }.average() else null
+            val qScore = if (sQuizzes.isNotEmpty()) {
+                sQuizzes.map { (it.score.toDouble() / it.total.coerceAtLeast(1L)) * 100.0 }.average()
+            } else null
+            val combined = when {
+                confScore != null && qScore != null -> (confScore * 0.45) + (qScore * 0.55)
+                qScore != null -> qScore
+                confScore != null -> confScore
+                else -> 50.0
+            }
+            Pair(subj, combined)
+        }.sortedBy { it.second }
+
+        val favoriteTeacher = chats
+            .filter { it.role == "user" }
+            .groupingBy { it.teacherId }
+            .eachCount()
+            .maxByOrNull { it.value }
+            ?.key
+
+        val latestCi = checkIns.firstOrNull()
+        val dominantMood = checkIns
+            .groupingBy { it.mood }
+            .eachCount()
+            .maxByOrNull { it.value }
+            ?.key
+            ?.let { CheckInMood.fromId(it) }
+        val avgEnergy = if (checkIns.isEmpty()) 0f else checkIns.map { it.energy.toFloat() }.average().toFloat()
+        val preferredStyle = checkIns
+            .groupingBy { it.learningStyle }
+            .eachCount()
+            .maxByOrNull { it.value }
+            ?.key
+            ?.let { LearningStyleOption.fromId(it) }
+        val recentChallenge = checkIns.firstOrNull { it.biggestChallenge.isNotBlank() }?.biggestChallenge
+
+        return LearnerInsights(
+            last7Days = bars,
+            consistencyPercent = consistency,
+            avgSessionMinutes = avgSession,
+            quizCount = quizzes.size,
+            avgQuizPercent = avgQuiz,
+            quizTrendDelta = trendDelta,
+            strongestSubject = subjectScores.lastOrNull()?.first,
+            focusSubject = subjectScores.firstOrNull()?.first,
+            favoriteTeacherId = favoriteTeacher,
+            latestCheckIn = latestCi,
+            dominantMood = dominantMood,
+            avgEnergy = avgEnergy,
+            preferredLearningStyle = preferredStyle,
+            recentChallenge = recentChallenge,
+            checkInCount = checkIns.size
+        )
+    }
+
+    private fun buildRichLearnerSummary(): String {
+        val stats = dashboardStats.value
+        val insights = learnerInsights.value
+        val latestCi = insights.latestCheckIn
+        val group = (profileState.value as? UiState.Success)?.data?.studyGroup ?: "undecided"
+        val groupChapters = NctbSyllabus.chaptersForGroup(group)
+        val statusMap = syllabusStatusMap.value
+        val revisedCount = groupChapters.count { statusMap[it.chapterKey] == ChapterStatus.REVISED }
+        val learningChapters = groupChapters.filter { statusMap[it.chapterKey] == ChapterStatus.LEARNING }
+        val mot = (motivationState.value as? UiState.Success)?.data
+        return buildString {
+            append("Total=${stats.totalMinutes} min, Today=${stats.todayMinutes} min, Streak=${stats.streakDays}d, Level=${stats.level} (${stats.xp} XP), ")
+            append("7dConsistency=${insights.consistencyPercent}%, AvgSession=${insights.avgSessionMinutes}m, ")
+            append("Quizzes=${insights.quizCount} (Avg=${insights.avgQuizPercent}%, Trend=${if (insights.quizTrendDelta >= 0) "+" else ""}${insights.quizTrendDelta}%), ")
+            append("SyllabusRevised=$revisedCount/${groupChapters.size}, SyllabusLearning=${learningChapters.size}")
+            if (learningChapters.isNotEmpty()) {
+                val activeList = learningChapters.take(3).joinToString("; ") { "${it.subject} Ch${it.chapterNumber}: ${it.title}" }
+                append(" ($activeList)")
+            }
+            append(", Strongest=${insights.strongestSubject ?: "none yet"}, FocusNeeded=${insights.focusSubject ?: stats.weakestSubject?.subject ?: "none yet"}")
+            if (insights.favoriteTeacherId != null) {
+                append(", FavoriteMentor=${TeacherPersona.fromId(insights.favoriteTeacherId).displayName}")
+            }
+            if (latestCi != null) {
+                append(", LatestMood=${CheckInMood.fromId(latestCi.mood).label}, Energy=${latestCi.energy}/5")
+            }
+            if (insights.preferredLearningStyle != null) {
+                append(", LearningStyle=${insights.preferredLearningStyle.label} (${insights.preferredLearningStyle.aiHint})")
+            }
+            if (!insights.recentChallenge.isNullOrBlank()) {
+                append(", ReportedChallenge=\"${insights.recentChallenge}\"")
+            }
+            if (!mot?.visionText.isNullOrBlank()) {
+                append(", WhyIStarted=\"${mot?.visionText}\"")
+            }
+        }
     }
 }

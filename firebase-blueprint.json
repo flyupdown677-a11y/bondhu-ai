@@ -88,6 +88,51 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "role", "teacherId", "text", "createdAt"]
+    },
+    "LearnerCheckIn": {
+      "title": "LearnerCheckIn",
+      "description": "Quick daily check-in capturing mood, energy, learning style, and blockers to personalize Bondhu AI.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "checkInDate": { "type": "string", "description": "ISO local date YYYY-MM-DD." },
+        "mood": { "type": "string", "enum": ["confident", "motivated", "okay", "tired", "stressed", "confused"] },
+        "energy": { "type": "integer", "description": "Energy level 1..5." },
+        "learningStyle": { "type": "string", "enum": ["visual", "examples", "step_by_step", "practice_quiz"] },
+        "biggestChallenge": { "type": "string" },
+        "winNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "checkInDate", "mood", "energy", "learningStyle", "biggestChallenge", "winNote", "createdAt"]
+    },
+    "ChapterProgress": {
+      "title": "ChapterProgress",
+      "description": "Tracks Class 9 NCTB chapter completion status (not_started, learning, revised).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "chapterKey": { "type": "string" },
+        "subject": { "type": "string" },
+        "chapterNumber": { "type": "integer" },
+        "title": { "type": "string" },
+        "status": { "type": "string", "enum": ["not_started", "learning", "revised"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "chapterKey", "subject", "chapterNumber", "title", "status", "updatedAt"]
+    },
+    "MotivationState": {
+      "title": "MotivationState",
+      "description": "Stores personal Why I Started vision text, streak freezes, and 5-minute low-energy win dates.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "visionText": { "type": "string" },
+        "freezeDates": { "type": "array", "items": { "type": "string" } },
+        "lowEnergyWinDates": { "type": "array", "items": { "type": "string" } },
+        "freezesRemaining": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "visionText", "freezeDates", "lowEnergyWinDates", "freezesRemaining", "updatedAt"]
     }
   },
   "firestore": {
@@ -114,6 +159,18 @@
     "/users/{userId}/chatMessages/{msgId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Persistent chat messages with Bondhu AI and teacher subagents."
+    },
+    "/users/{userId}/checkIns/{checkInId}": {
+      "schema": { "$ref": "#/entities/LearnerCheckIn" },
+      "description": "Daily learner check-ins capturing mood, energy, learning style, and blockers."
+    },
+    "/users/{userId}/syllabusProgress/{chapterKey}": {
+      "schema": { "$ref": "#/entities/ChapterProgress" },
+      "description": "Per-chapter Class 9 syllabus progress checklist synced to user account."
+    },
+    "/users/{userId}/motivation/{stateId}": {
+      "schema": { "$ref": "#/entities/MotivationState" },
+      "description": "Per-user motivation state: Why I Started vision, streak freezes, and 5-min low-energy wins."
     }
   }
 }

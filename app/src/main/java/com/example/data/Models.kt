@@ -85,6 +85,62 @@ data class ChatMessage(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class LearnerCheckIn(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val checkInDate: String = "",
+    val mood: String = "motivated",
+    val energy: Long = 3L,
+    val learningStyle: String = "examples",
+    val biggestChallenge: String = "",
+    val winNote: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+enum class ChapterStatus(val id: String, val label: String) {
+    NOT_STARTED("not_started", "Not started"),
+    LEARNING("learning", "Learning"),
+    REVISED("revised", "Revised");
+
+    fun next(): ChapterStatus = when (this) {
+        NOT_STARTED -> LEARNING
+        LEARNING -> REVISED
+        REVISED -> NOT_STARTED
+    }
+
+    companion object {
+        fun fromId(raw: String): ChapterStatus =
+            entries.firstOrNull { it.id == raw } ?: NOT_STARTED
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ChapterProgress(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val chapterKey: String = "",
+    val subject: String = "",
+    val chapterNumber: Long = 1L,
+    val title: String = "",
+    val status: String = ChapterStatus.NOT_STARTED.id,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class MotivationState(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val visionText: String = "",
+    val freezeDates: List<String> = emptyList(),
+    val lowEnergyWinDates: List<String> = emptyList(),
+    val freezesRemaining: Long = 2L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 // --- Domain & UI State Models ---
 
 sealed interface UiState<out T> {
@@ -348,6 +404,83 @@ data class SubjectMastery(
     val sessions: Int
 )
 
+enum class CheckInMood(val id: String, val label: String) {
+    CONFIDENT("confident", "Confident"),
+    MOTIVATED("motivated", "Motivated"),
+    OKAY("okay", "Okay"),
+    TIRED("tired", "Tired"),
+    STRESSED("stressed", "Stressed"),
+    CONFUSED("confused", "Confused");
+
+    companion object {
+        fun fromId(raw: String): CheckInMood =
+            entries.firstOrNull { it.id == raw } ?: OKAY
+    }
+}
+
+enum class LearningStyleOption(val id: String, val label: String, val aiHint: String) {
+    VISUAL("visual", "Visual Diagrams", "Uses spatial analogies, mental pictures, and ASCII/word diagrams."),
+    EXAMPLES("examples", "Real Examples", "Teaches with everyday Bangladesh stories and relatable analogies."),
+    STEP_BY_STEP("step_by_step", "Step-by-Step", "Breaks every problem into numbered micro-steps with hints."),
+    PRACTICE_QUIZ("practice_quiz", "Practice First", "Prefers short rapid-fire checks and active recall questions.");
+
+    companion object {
+        fun fromId(raw: String): LearningStyleOption =
+            entries.firstOrNull { it.id == raw } ?: EXAMPLES
+    }
+}
+
+data class DailyStudyBar(
+    val isoDate: String,
+    val shortLabel: String,
+    val minutes: Long
+)
+
+data class LearnerInsights(
+    val last7Days: List<DailyStudyBar> = emptyList(),
+    val consistencyPercent: Int = 0,
+    val avgSessionMinutes: Int = 0,
+    val quizCount: Int = 0,
+    val avgQuizPercent: Int = 0,
+    val quizTrendDelta: Int = 0,
+    val strongestSubject: String? = null,
+    val focusSubject: String? = null,
+    val favoriteTeacherId: String? = null,
+    val latestCheckIn: LearnerCheckIn? = null,
+    val dominantMood: CheckInMood? = null,
+    val avgEnergy: Float = 0f,
+    val preferredLearningStyle: LearningStyleOption? = null,
+    val recentChallenge: String? = null,
+    val checkInCount: Int = 0
+)
+
+data class AiProgressReport(
+    val headline: String,
+    val strengths: List<String>,
+    val focusAreas: List<String>,
+    val nextAction: String
+)
+
+enum class MilestoneBadgeId {
+    FIRST_SPARK,
+    FIRST_CHAPTER_REVISED,
+    FIVE_QUIZZES,
+    CURIOUS_MIND,
+    COMEBACK_KID,
+    THREE_DAY_RHYTHM,
+    SELF_AWARE,
+    DREAM_KEEPER
+}
+
+data class MilestoneBadge(
+    val id: MilestoneBadgeId,
+    val title: String,
+    val subtitle: String,
+    val current: Int,
+    val target: Int,
+    val unlocked: Boolean
+)
+
 data class DashboardStats(
     val totalMinutes: Long = 0L,
     val todayMinutes: Long = 0L,
@@ -356,7 +489,12 @@ data class DashboardStats(
     val level: Int = 1,
     val xpProgressInLevel: Float = 0f,
     val subjectMastery: List<SubjectMastery> = emptyList(),
-    val weakestSubject: SubjectMastery? = null
+    val weakestSubject: SubjectMastery? = null,
+    val freezesRemaining: Int = 2,
+    val frozenToday: Boolean = false,
+    val lowEnergyWinToday: Boolean = false,
+    val loggedToday: Boolean = false,
+    val canFreezeYesterday: Boolean = false
 )
 
 data class QuizQuestion(

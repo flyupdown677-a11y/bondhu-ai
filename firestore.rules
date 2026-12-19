@@ -101,6 +101,36 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
+    function isValidLearnerCheckIn(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.checkInDate is string && isValidDateString(data.checkInDate) &&
+        data.mood is string && data.mood in ['confident', 'motivated', 'okay', 'tired', 'stressed', 'confused'] &&
+        data.energy is int && data.energy >= 1 && data.energy <= 5 &&
+        data.learningStyle is string && data.learningStyle in ['visual', 'examples', 'step_by_step', 'practice_quiz'] &&
+        data.biggestChallenge is string && data.biggestChallenge.size() <= 160 &&
+        data.winNote is string && data.winNote.size() <= 200 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidChapterProgress(data, userId, chapterKey) {
+      return data.userId is string && data.userId == userId &&
+        data.chapterKey is string && data.chapterKey == chapterKey &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60 &&
+        data.chapterNumber is int && data.chapterNumber >= 1 && data.chapterNumber <= 50 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.status is string && data.status in ['not_started', 'learning', 'revised'] &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMotivationState(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.visionText is string && data.visionText.size() <= 220 &&
+        data.freezeDates is list && data.freezeDates.size() <= 120 &&
+        data.lowEnergyWinDates is list && data.lowEnergyWinDates.size() <= 120 &&
+        data.freezesRemaining is int && data.freezesRemaining >= 0 && data.freezesRemaining <= 5 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- User Profile ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -203,6 +233,62 @@ service cloud.firestore {
 
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(msgId);
+      }
+
+      // --- Learner Check-Ins ---
+      match /checkIns/{checkInId} {
+        allow get: if isOwner(userId) && isValidId(checkInId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(checkInId) &&
+          incoming().keys().hasAll(['userId', 'checkInDate', 'mood', 'energy', 'learningStyle', 'biggestChallenge', 'winNote', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'checkInDate', 'mood', 'energy', 'learningStyle', 'biggestChallenge', 'winNote', 'createdAt']) &&
+          isValidLearnerCheckIn(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(checkInId);
+      }
+
+      // --- Syllabus Chapter Progress ---
+      match /syllabusProgress/{chapterKey} {
+        allow get: if isOwner(userId) && isValidId(chapterKey);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(chapterKey) &&
+          incoming().keys().hasAll(['userId', 'chapterKey', 'subject', 'chapterNumber', 'title', 'status', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'chapterKey', 'subject', 'chapterNumber', 'title', 'status', 'updatedAt']) &&
+          isValidChapterProgress(incoming(), userId, chapterKey);
+
+        allow update: if isOwner(userId) &&
+          isValidId(chapterKey) &&
+          isValidChapterProgress(incoming(), userId, chapterKey) &&
+          incoming().userId == existing().userId &&
+          incoming().chapterKey == existing().chapterKey &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(chapterKey);
+      }
+
+      // --- Motivation State (Why I Started, Streak Freezes, 5-Min Wins) ---
+      match /motivation/{stateId} {
+        allow get: if isOwner(userId) && stateId == 'state';
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          stateId == 'state' &&
+          incoming().keys().hasAll(['userId', 'visionText', 'freezeDates', 'lowEnergyWinDates', 'freezesRemaining', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'visionText', 'freezeDates', 'lowEnergyWinDates', 'freezesRemaining', 'updatedAt']) &&
+          isValidMotivationState(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          stateId == 'state' &&
+          isValidMotivationState(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['visionText', 'freezeDates', 'lowEnergyWinDates', 'freezesRemaining', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && stateId == 'state';
       }
     }
   }

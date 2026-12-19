@@ -233,4 +233,184 @@ test("Reminders, animations & chat messages rules", async () => {
       createdAt: past,
     })
   );
+
+  // English Expert teacherId allowed
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("chatMessages").doc("msg_en").set({
+      userId: ALICE,
+      role: "user",
+      teacherId: "english",
+      text: "Check my grammar sentence please",
+      createdAt: past,
+    })
+  );
 });
+
+test("Learner check-ins validation, privacy & cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("checkIns").doc("ci_1").set({
+      userId: ALICE,
+      checkInDate: "2026-12-19",
+      mood: "motivated",
+      energy: 4,
+      learningStyle: "visual",
+      biggestChallenge: "Trigonometry formulas",
+      winNote: "Completed motion graphs",
+      createdAt: past,
+    })
+  );
+
+  // Owner can list & delete own check-in
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE).collection("checkIns").get());
+  await assertFails(bobDb.collection("users").doc(ALICE).collection("checkIns").get());
+  await assertFails(bobDb.collection("users").doc(ALICE).collection("checkIns").doc("ci_1").delete());
+
+  // Invalid mood rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("checkIns").doc("ci_bad_mood").set({
+      userId: ALICE,
+      checkInDate: "2026-12-19",
+      mood: "superman",
+      energy: 4,
+      learningStyle: "visual",
+      biggestChallenge: "",
+      winNote: "",
+      createdAt: past,
+    })
+  );
+
+  // Out-of-range energy rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("checkIns").doc("ci_bad_energy").set({
+      userId: ALICE,
+      checkInDate: "2026-12-19",
+      mood: "okay",
+      energy: 9,
+      learningStyle: "examples",
+      biggestChallenge: "",
+      winNote: "",
+      createdAt: past,
+    })
+  );
+
+  // Owner can delete
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE).collection("checkIns").doc("ci_1").delete());
+});
+
+test("Syllabus chapter progress rules, updates & cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  // Valid create
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("syllabusProgress").doc("physics_ch02").set({
+      userId: ALICE,
+      chapterKey: "physics_ch02",
+      subject: "Physics",
+      chapterNumber: 2,
+      title: "Motion",
+      status: "learning",
+      updatedAt: past,
+    })
+  );
+
+  // Valid status transition update
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("syllabusProgress").doc("physics_ch02").update({
+      status: "revised",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Invalid status denied
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("syllabusProgress").doc("physics_ch02").update({
+      status: "mastered_99",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Mismatched chapterKey rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("syllabusProgress").doc("physics_ch03").set({
+      userId: ALICE,
+      chapterKey: "wrong_key",
+      subject: "Physics",
+      chapterNumber: 3,
+      title: "Force",
+      status: "not_started",
+      updatedAt: past,
+    })
+  );
+
+  // Cross-user read/write denied
+  await assertFails(bobDb.collection("users").doc(ALICE).collection("syllabusProgress").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).collection("syllabusProgress").doc("physics_ch02").update({
+      status: "not_started",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Motivation state rules, freeze bounds & cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  // Valid create
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("motivation").doc("state").set({
+      userId: ALICE,
+      visionText: "I want to make my parents proud and build apps.",
+      freezeDates: ["2026-12-18"],
+      lowEnergyWinDates: ["2026-12-19"],
+      freezesRemaining: 2,
+      updatedAt: past,
+    })
+  );
+
+  // Valid partial update
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("motivation").doc("state").update({
+      freezesRemaining: 1,
+      freezeDates: ["2026-12-18", "2026-12-17"],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Wrong document ID rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("motivation").doc("other").set({
+      userId: ALICE,
+      visionText: "Bad id",
+      freezeDates: [],
+      lowEnergyWinDates: [],
+      freezesRemaining: 2,
+      updatedAt: past,
+    })
+  );
+
+  // Out-of-bounds freezesRemaining rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("motivation").doc("state").update({
+      freezesRemaining: 99,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cross-user read/write denied
+  await assertFails(bobDb.collection("users").doc(ALICE).collection("motivation").doc("state").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).collection("motivation").doc("state").update({
+      visionText: "Tampered",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+

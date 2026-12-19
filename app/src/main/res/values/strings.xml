@@ -15,4 +15,8 @@
     <string name="home_teachers_title">Specialist Teachers</string>
     <string name="home_teachers_subtitle">Subject mentors powered by Gemini AI</string>
     <string name="home_teachers_view_all">View All</string>
+    <string name="syllabus_screen_title">Class 9 Syllabus</string>
+    <string name="syllabus_search_placeholder">Search chapter, subject, or topic...</string>
+    <string name="home_syllabus_title">Syllabus Checklist</string>
+    <string name="home_syllabus_open">Open Checklist</string>
 </resources>

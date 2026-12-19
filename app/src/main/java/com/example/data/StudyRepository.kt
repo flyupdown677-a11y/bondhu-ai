@@ -515,4 +515,265 @@ class StudyRepository(
             Result.failure(e)
         }
     }
+
+    // --- Learner Check-Ins ---
+
+    fun observeCheckIns(userId: String): Flow<List<LearnerCheckIn>> = flow {
+        val path = "users/$userId/checkIns"
+        emitAll(
+            usersDoc(userId).collection("checkIns")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(60)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(LearnerCheckIn::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(userId, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun addCheckIn(
+        userId: String,
+        checkInDate: String,
+        mood: CheckInMood,
+        energy: Long,
+        learningStyle: LearningStyleOption,
+        biggestChallenge: String,
+        winNote: String
+    ): Result<Unit> {
+        val path = "users/$userId/checkIns"
+        return try {
+            val uid = requireUid()
+            check(uid == userId) { "Signed-in account changed." }
+            val safeEnergy = energy.coerceIn(1L, 5L)
+            val safeChallenge = biggestChallenge.trim().take(160)
+            val safeWin = winNote.trim().take(200)
+            val docRef = usersDoc(userId).collection("checkIns").document()
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "checkInDate" to checkInDate,
+                    "mood" to mood.id,
+                    "energy" to safeEnergy,
+                    "learningStyle" to learningStyle.id,
+                    "biggestChallenge" to safeChallenge,
+                    "winNote" to safeWin,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCheckIn(userId: String, checkInId: String): Result<Unit> {
+        val path = "users/$userId/checkIns/$checkInId"
+        return try {
+            val uid = requireUid()
+            check(uid == userId) { "Signed-in account changed." }
+            require(checkInId.isNotBlank())
+            usersDoc(userId).collection("checkIns").document(checkInId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Syllabus Chapter Progress ---
+
+    fun observeSyllabusProgress(userId: String): Flow<List<ChapterProgress>> = flow {
+        val path = "users/$userId/syllabusProgress"
+        emitAll(
+            usersDoc(userId).collection("syllabusProgress")
+                .limit(200)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ChapterProgress::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(userId, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun setChapterStatus(
+        userId: String,
+        chapter: SyllabusChapter,
+        status: ChapterStatus
+    ): Result<Unit> {
+        val path = "users/$userId/syllabusProgress/${chapter.chapterKey}"
+        return try {
+            val uid = requireUid()
+            check(uid == userId) { "Signed-in account changed." }
+            val ref = usersDoc(userId).collection("syllabusProgress").document(chapter.chapterKey)
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "chapterKey" to chapter.chapterKey,
+                        "subject" to chapter.subject.take(60),
+                        "chapterNumber" to chapter.chapterNumber.toLong().coerceIn(1L, 50L),
+                        "title" to chapter.title.take(120),
+                        "status" to status.id,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "status" to status.id,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Motivation State (Why I Started, Streak Freezes, 5-Min Wins) ---
+
+    private fun motivationDoc(userId: String) =
+        usersDoc(userId).collection("motivation").document("state")
+
+    fun observeMotivationState(userId: String): Flow<MotivationState?> = flow {
+        val path = "users/$userId/motivation/state"
+        emitAll(
+            motivationDoc(userId)
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(MotivationState::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(userId, OperationType.GET, path)
+        )
+    }
+
+    suspend fun saveVisionText(userId: String, visionText: String): Result<Unit> {
+        val path = "users/$userId/motivation/state"
+        return try {
+            val uid = requireUid()
+            check(uid == userId) { "Signed-in account changed." }
+            val safeText = visionText.trim().take(220)
+            val ref = motivationDoc(userId)
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "visionText" to safeText,
+                        "freezeDates" to emptyList<String>(),
+                        "lowEnergyWinDates" to emptyList<String>(),
+                        "freezesRemaining" to 2L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "visionText" to safeText,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun useStreakFreeze(userId: String, targetIsoDate: String): Result<Unit> {
+        val path = "users/$userId/motivation/state"
+        return try {
+            val uid = requireUid()
+            check(uid == userId) { "Signed-in account changed." }
+            val ref = motivationDoc(userId)
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "visionText" to "",
+                        "freezeDates" to listOf(targetIsoDate),
+                        "lowEnergyWinDates" to emptyList<String>(),
+                        "freezesRemaining" to 1L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val existing = snap.toObject(MotivationState::class.java)
+                val currentFreezes = (existing?.freezesRemaining ?: 2L).coerceIn(0L, 5L)
+                val currentDates = existing?.freezeDates ?: emptyList()
+                if (targetIsoDate in currentDates) {
+                    return Result.success(Unit)
+                }
+                check(currentFreezes > 0L) { "No streak freezes left right now — try a 5-min win instead!" }
+                val updatedDates = (currentDates + targetIsoDate).distinct().takeLast(120)
+                ref.update(
+                    mapOf(
+                        "freezeDates" to updatedDates,
+                        "freezesRemaining" to (currentFreezes - 1L).coerceAtLeast(0L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordLowEnergyWin(userId: String, isoDate: String): Result<Unit> {
+        val path = "users/$userId/motivation/state"
+        return try {
+            val uid = requireUid()
+            check(uid == userId) { "Signed-in account changed." }
+            val ref = motivationDoc(userId)
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "visionText" to "",
+                        "freezeDates" to emptyList<String>(),
+                        "lowEnergyWinDates" to listOf(isoDate),
+                        "freezesRemaining" to 2L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val existing = snap.toObject(MotivationState::class.java)
+                val currentDates = existing?.lowEnergyWinDates ?: emptyList()
+                val updatedDates = (currentDates + isoDate).distinct().takeLast(120)
+                ref.update(
+                    mapOf(
+                        "lowEnergyWinDates" to updatedDates,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
 }

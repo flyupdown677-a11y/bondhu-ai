@@ -24,11 +24,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
@@ -73,7 +75,13 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.AiProgressReport
+import com.example.data.CheckInMood
 import com.example.data.DashboardStats
+import com.example.data.LearnerCheckIn
+import com.example.data.LearnerInsights
+import com.example.data.LearningStyleOption
+import com.example.data.MilestoneBadge
 import com.example.data.QuizResult
 import com.example.data.StudyConstants
 import com.example.data.StudyLog
@@ -86,9 +94,16 @@ import com.example.data.WeeklyStudyPlan
 import com.example.reminders.cancelStudyReminder
 import com.example.reminders.scheduleDailyStudyReminder
 import com.example.reminders.showReminderNotification
+import com.example.ui.components.CheckInHistoryCard
+import com.example.ui.components.DailyCheckInDialog
 import com.example.ui.components.ErrorBanner
+import com.example.ui.components.LearnerFingerprintCard
 import com.example.ui.components.LoadingCard
+import com.example.ui.components.LowEnergyWinDialog
+import com.example.ui.components.MilestoneBadgesCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.StreakProtectionCard
+import com.example.ui.components.WeeklyActivityChartCard
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -96,11 +111,17 @@ import kotlin.math.roundToInt
 fun PlanScreen(
     profile: UserProfile?,
     stats: DashboardStats,
+    insights: LearnerInsights,
+    checkIns: List<LearnerCheckIn>,
+    progressReportState: UiState<AiProgressReport>?,
     studyLogs: List<StudyLog>,
     quizResults: List<QuizResult>,
     reminders: List<StudyReminder>,
     weeklyPlanState: UiState<WeeklyStudyPlan>?,
     onGenerateWeeklyPlan: (String) -> Unit,
+    onGenerateProgressReport: () -> Unit,
+    onSubmitCheckIn: (CheckInMood, Int, LearningStyleOption, String, String) -> Unit,
+    onDeleteCheckIn: (String) -> Unit,
     onAskTeacherFromPlan: (TeacherPersona, String) -> Unit,
     onLogSession: (String, String, Int, Int, String) -> Unit,
     onDeleteLog: (String) -> Unit,
@@ -108,12 +129,19 @@ fun PlanScreen(
     onToggleReminder: (StudyReminder) -> Unit,
     onDeleteReminder: (String) -> Unit,
     onSaveProfile: (String, String, String, Long) -> Unit,
+    onOpenSyllabus: () -> Unit,
+    visionText: String,
+    badges: List<MilestoneBadge>,
+    onUseStreakFreeze: () -> Unit,
+    onCompleteLowEnergyWin: (String, String) -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
     var showLogDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
+    var showCheckInDialog by remember { mutableStateOf(false) }
+    var showLowEnergyDialog by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -171,6 +199,29 @@ fun PlanScreen(
         )
     }
 
+    if (showCheckInDialog) {
+        DailyCheckInDialog(
+            initialCheckIn = checkIns.firstOrNull(),
+            visionText = visionText,
+            onDismiss = { showCheckInDialog = false },
+            onSubmit = { mood, energy, style, challenge, win ->
+                showCheckInDialog = false
+                onSubmitCheckIn(mood, energy, style, challenge, win)
+            }
+        )
+    }
+
+    if (showLowEnergyDialog) {
+        LowEnergyWinDialog(
+            suggestedSubject = stats.weakestSubject?.subject ?: "Quick Win",
+            onDismiss = { showLowEnergyDialog = false },
+            onCompleteWin = { task, subj ->
+                showLowEnergyDialog = false
+                onCompleteLowEnergyWin(task, subj)
+            }
+        )
+    }
+
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -206,6 +257,84 @@ fun PlanScreen(
                         Icon(Icons.Rounded.AlarmAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Add Reminder")
+                    }
+                }
+            }
+
+            // Learner Fingerprint & AI Progress Insight
+            item {
+                LearnerFingerprintCard(
+                    insights = insights,
+                    reportState = progressReportState,
+                    onGenerateReport = onGenerateProgressReport,
+                    onOpenCheckIn = { showCheckInDialog = true }
+                )
+            }
+
+            // 7-Day Activity Bar Chart
+            item {
+                WeeklyActivityChartCard(
+                    days = insights.last7Days,
+                    dailyGoalMinutes = profile?.dailyGoalMinutes ?: 60L,
+                    consistencyPercent = insights.consistencyPercent
+                )
+            }
+
+            // Streak Freeze & Low-Energy Day Mode
+            item {
+                StreakProtectionCard(
+                    stats = stats,
+                    onUseFreeze = onUseStreakFreeze,
+                    onStartLowEnergyWin = { showLowEnergyDialog = true }
+                )
+            }
+
+            // Micro-Milestone Badges Gallery
+            if (badges.isNotEmpty()) {
+                item {
+                    MilestoneBadgesCard(badges = badges)
+                }
+            }
+
+            // Full Class 9 Syllabus Checklist Shortcut
+            item {
+                Card(
+                    onClick = onOpenSyllabus,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("plan_open_syllabus_card"),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Checklist,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Open Full Syllabus Checklist",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "Track every Class 9 NCTB chapter: Not started → Learning → Revised",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "Open syllabus checklist",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     }
                 }
             }
@@ -377,6 +506,22 @@ fun PlanScreen(
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete study log")
                         }
                     }
+                }
+            }
+
+            // Recent Learner Check-Ins (privacy control: delete anytime)
+            if (checkIns.isNotEmpty()) {
+                item {
+                    SectionHeader(
+                        title = "Your Recent Check-Ins",
+                        subtitle = "${checkIns.size} saved · Delete anytime"
+                    )
+                }
+                items(checkIns.take(4), key = { it.id }) { ci ->
+                    CheckInHistoryCard(
+                        checkIn = ci,
+                        onDelete = { onDeleteCheckIn(ci.id) }
+                    )
                 }
             }
 
